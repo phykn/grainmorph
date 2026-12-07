@@ -50,7 +50,7 @@ def _select_convex_points(keypoints):
         angle = -angle
 
     concave = np.flatnonzero(angle < 0.0)
-    first = concave[0] if len(concave) > 0 else int(np.argmax(angle))
+    first = concave[0] if len(concave) > 0 else int(np.argmin(angle))
     return np.roll(keypoints, -first, axis=0)[np.roll(angle, -first) > 0.0]
 
 

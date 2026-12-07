@@ -27,8 +27,8 @@ def plot_analysis_results(
         ax.add_patch(
             Ellipse(
                 (ellipse["x"], ellipse["y"]),
-                ellipse["w"],
-                ellipse["h"],
+                ellipse["major"],
+                ellipse["minor"],
                 angle=ellipse["angle"],
                 color="yellow",
                 fill=False,

@@ -23,8 +23,3 @@ def test_smoothing_matches_dense_least_squares(num, alpha_ratio, beta_ratio):
     actual = smooth_boundary(points, alpha_ratio, beta_ratio)
 
     np.testing.assert_allclose(actual, expected, rtol=1e-10, atol=1e-10)
-
-
-def test_smoothing_rejects_non_finite_ratios():
-    with pytest.raises(ValueError, match="finite"):
-        smooth_boundary(np.zeros((8, 2)), np.nan, 0.001)

@@ -3,9 +3,6 @@ import numpy as np
 
 
 def smooth_boundary(points, alpha_ratio, beta_ratio):
-    if not (np.isfinite(alpha_ratio) and np.isfinite(beta_ratio)):
-        raise ValueError("smoothing ratios must be finite.")
-
     num = len(points)
     perimeter = cv2.arcLength(points.astype(np.float32).reshape(-1, 1, 2), closed=True)
     coefs = alpha_ratio * perimeter * np.array([-2, 1, 0, 0])

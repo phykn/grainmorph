@@ -34,6 +34,17 @@ def analyze_mask(
         raise ValueError(f"mask must be 2D, got {mask.ndim}D.")
     if mask.dtype.kind not in "biuf" or not ((mask == 0) | (mask == 1)).all():
         raise ValueError("mask must be binary with values in {0, 1}.")
+    roundness_params = roundness_params or {}
+    unknown = set(roundness_params) - {
+        "max_dev_thresh",
+        "circle_fit_thresh",
+        "alpha_ratio",
+        "beta_ratio",
+    }
+    if unknown:
+        raise ValueError(f"unknown roundness_params: {sorted(unknown)}.")
+    if not all(np.isfinite(v) and v >= 0 for v in roundness_params.values()):
+        raise ValueError("roundness_params must be finite and >= 0.")
 
     mask = mask.astype(np.uint8)
     if not mask.any():
@@ -43,11 +54,11 @@ def analyze_mask(
 
     results = {}
     if use_aspect_ratio:
-        results["aspect_ratio"] = compute_aspect_ratio(mask, eps)
+        results["aspect_ratio"] = compute_aspect_ratio(mask)
     if use_roundness:
-        results["roundness"] = compute_roundness(mask, **(roundness_params or {}))
+        results["roundness"] = compute_roundness(mask, **roundness_params)
     if use_circularity:
-        results["circularity"] = compute_circularity(mask, eps)
+        results["circularity"] = compute_circularity(mask)
     if use_sphericity:
         results["sphericity"] = compute_sphericity(mask, eps)
 

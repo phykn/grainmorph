@@ -58,6 +58,9 @@ def test_rejects_invalid_mask(mask, error, match):
         ({"target_dim": 0}, ValueError, "target_dim must be > 0"),
         ({"target_dim": 1.5}, TypeError, "target_dim must be an integer"),
         ({"target_dim": True}, TypeError, "target_dim must be an integer"),
+        ({"roundness_params": {"alpha": 0.1}}, ValueError, "unknown roundness_params"),
+        ({"roundness_params": {"alpha_ratio": -1}}, ValueError, "finite and >= 0"),
+        ({"roundness_params": {"beta_ratio": np.nan}}, ValueError, "finite and >= 0"),
     ],
 )
 def test_rejects_invalid_options(options, error, match):
@@ -72,7 +75,7 @@ def test_accepts_binary_dtypes(dtype):
 
     results = gm.analyze_mask(mask, use_roundness=False)
 
-    assert results["sphericity"]["inscribed"] == {"x": 14.0, "y": 9.0, "r": 5.0}
+    assert results["sphericity"]["inscribed"] == {"x": 14.0, "y": 9.0, "r": 4.5}
 
 
 def test_roundness_params_reach_the_metric():
@@ -102,17 +105,24 @@ def test_resize_restores_coordinates():
     ellipse = results["aspect_ratio"]["ellipse"]
     np.testing.assert_allclose(np.min(ellipse["bbox"], axis=0), [200, 100], atol=2)
     np.testing.assert_allclose(np.max(ellipse["bbox"], axis=0), [799, 899], atol=2)
-    assert ellipse["major"] == max(ellipse["w"], ellipse["h"])
-    assert ellipse["major"] == pytest.approx(799, rel=0.01)
+    assert ellipse["major"] == pytest.approx(800 * 2 / np.sqrt(3), rel=0.01)
 
 
 @pytest.mark.parametrize("shape", [(1, 1000), (1000, 1)])
 def test_one_pixel_wide_masks_are_not_resized(shape):
     results = gm.analyze_mask(np.ones(shape, dtype=bool), use_roundness=False)
 
-    assert results["aspect_ratio"] is None
+    assert results["aspect_ratio"]["val"] == pytest.approx(1000)
     assert results["circularity"]["val"] < 0.01
     assert results["sphericity"]["enclosing"]["r"] == pytest.approx(499.5, abs=0.01)
+
+
+def test_downscaled_circle_keeps_its_circularity():
+    mask = gm.utils.create_circle_mask((560, 560), (280, 280), 260)
+
+    results = gm.analyze_mask(mask, use_roundness=False, use_aspect_ratio=False)
+
+    assert results["circularity"]["val"] > 0.99
 
 
 def test_resize_keeps_thin_axis():
@@ -154,6 +164,6 @@ def test_results_follow_translation(target_dim):
     np.testing.assert_allclose(
         [ellipse["x"], ellipse["y"]], [original["x"] + 37, original["y"] + 23]
     )
-    for key in ("major", "minor", "w", "h", "angle"):
+    for key in ("major", "minor", "angle"):
         np.testing.assert_allclose(ellipse[key], original[key])
     np.testing.assert_allclose(ellipse["bbox"], np.add(original["bbox"], [37, 23]))

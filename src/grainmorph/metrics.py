@@ -6,40 +6,35 @@ from .wadell.discretize import discretize_boundary
 from .wadell.smoothing import smooth_boundary
 
 
-def compute_aspect_ratio(mask, eps):
+def compute_aspect_ratio(mask):
+    # Equivalent ellipse of the pixel squares: same area and second moments. Each
+    # pixel adds 1/12 of variance along each axis.
+    m = cv2.moments(mask, binaryImage=True)
+    cov = np.array([[m["mu20"], m["mu11"]], [m["mu11"], m["mu02"]]]) / m["m00"]
+    minor, major = 4.0 * np.sqrt(np.linalg.eigvalsh(cov + np.eye(2) / 12))
+    theta = 0.5 * np.arctan2(2.0 * m["mu11"], m["mu20"] - m["mu02"])
+    axes = np.array([[np.cos(theta), -np.sin(theta)], [np.sin(theta), np.cos(theta)]])
+
     contours, _ = cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
-    points = contours[0].reshape(-1, 2).astype(np.float32)
-
-    if len(points) < 5:
-        rect = cv2.minAreaRect(points)
-        (x, y), (w, h), angle = rect
-        bbox = cv2.boxPoints(rect).tolist()
-    else:
-        (x, y), (w, h), angle = cv2.fitEllipse(points)
-        theta = np.deg2rad(angle)
-        axes = np.array(
-            [[np.cos(theta), -np.sin(theta)], [np.sin(theta), np.cos(theta)]]
-        )
-        projected = points @ axes
-        x_min, y_min = projected.min(axis=0)
-        x_max, y_max = projected.max(axis=0)
-        corners = [[x_min, y_min], [x_max, y_min], [x_max, y_max], [x_min, y_max]]
-        bbox = (np.array(corners) @ axes.T).tolist()
-
-    if min(w, h) < eps:
-        return None
+    projected = contours[0].reshape(-1, 2) @ axes
+    # Contour points are pixel centers; the outline is half a pixel further out.
+    low, high = projected.min(axis=0) - 0.5, projected.max(axis=0) + 0.5
+    corners = [
+        [low[0], low[1]],
+        [high[0], low[1]],
+        [high[0], high[1]],
+        [low[0], high[1]],
+    ]
 
     return {
-        "val": max(w, h) / min(w, h),
+        "val": float(major / minor),
         "ellipse": {
-            "major": max(w, h),
-            "minor": min(w, h),
-            "x": x,
-            "y": y,
-            "angle": angle,
-            "w": w,
-            "h": h,
-            "bbox": bbox,
+            "major": float(major),
+            "minor": float(minor),
+            "x": m["m10"] / m["m00"],
+            "y": m["m01"] / m["m00"],
+            "angle": float(np.degrees(theta)),
+            "bbox": (np.array(corners) @ axes.T).tolist(),
         },
     }
 
@@ -47,7 +42,7 @@ def compute_aspect_ratio(mask, eps):
 def compute_roundness(
     mask,
     max_dev_thresh=0.3,
-    circle_fit_thresh=0.98,
+    circle_fit_thresh=0.995,
     alpha_ratio=0.05,
     beta_ratio=0.001,
 ):
@@ -74,40 +69,21 @@ def compute_roundness(
     return {"val": float(np.clip(np.mean(radii) / inscribed["r"], 0.0, 1.0))}
 
 
-def compute_circularity(mask, eps):
-    # Four-direction Crofton weights indexed by 2x2 pixel pattern, matching
-    # skimage.measure.perimeter_crofton(image, directions=4).
-    weights = np.array(
-        [
-            0,
-            np.pi / 4 * (1 + 1 / np.sqrt(2)),
-            np.pi / (4 * np.sqrt(2)),
-            np.pi / (2 * np.sqrt(2)),
-            0,
-            np.pi / 4 * (1 + 1 / np.sqrt(2)),
-            0,
-            np.pi / (4 * np.sqrt(2)),
-            np.pi / 4,
-            np.pi / 2,
-            np.pi / (4 * np.sqrt(2)),
-            np.pi / (4 * np.sqrt(2)),
-            np.pi / 4,
-            np.pi / 2,
-            0,
-            0,
-        ]
-    )
-    padded = np.pad(mask, 1)
-    patterns = (
-        padded[1:, 1:]
-        + 2 * padded[:-1, 1:]
-        + 4 * padded[1:, :-1]
-        + 8 * padded[:-1, :-1]
-    )
-    perimeter = float(weights @ np.bincount(patterns.ravel(), minlength=16))
-    if perimeter < eps:
-        return None
-
+def compute_circularity(mask):
+    contours, _ = cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_NONE)
+    points = contours[0].reshape(-1, 2).astype(np.float64)
+    num = len(points)
+    # A light Gaussian along the chain removes the pixel staircase, whose length
+    # depends on the edge direction.
+    lag = np.minimum(np.arange(num), num - np.arange(num))
+    kernel = np.exp(-0.5 * lag**2)
+    smoothed = np.fft.ifft(
+        np.fft.fft(points, axis=0) * np.fft.fft(kernel / kernel.sum())[:, None], axis=0
+    ).real
+    # The chain runs through pixel centers, half a pixel inside the outline; the
+    # outward offset of a closed curve by d adds 2 * pi * d to its length.
+    perimeter = np.linalg.norm(np.roll(smoothed, -1, axis=0) - smoothed, axis=1).sum()
+    perimeter += np.pi
     area = np.count_nonzero(mask)
     return {"val": float(np.clip(4.0 * np.pi * area / perimeter**2, 0.0, 1.0))}
 
@@ -127,7 +103,22 @@ def compute_sphericity(mask, eps):
 
 
 def find_inscribed_circle(mask):
-    # Padding makes the image border count as background.
-    dist = cv2.distanceTransform(np.pad(mask, 1), cv2.DIST_L2, cv2.DIST_MASK_PRECISE)
-    y, x = np.unravel_index(np.argmax(dist), dist.shape)
-    return {"x": float(x - 1), "y": float(y - 1), "r": float(dist[y, x])}
+    # Doubling the grid moves pixel centers to quarter pixels, and averaging tied
+    # neighbors reaches half pixels, which matters for straight edges. Padding
+    # makes the image border count as background.
+    fine = cv2.resize(mask, None, fx=2, fy=2, interpolation=cv2.INTER_NEAREST)
+    dist = cv2.distanceTransform(np.pad(fine, 1), cv2.DIST_L2, cv2.DIST_MASK_PRECISE)
+    ys, xs = np.nonzero(dist == dist.max())
+    # A symmetric shape ties around its middle, so the tied pixels next to their
+    # mean average to it. Separate tied regions, as in a dumbbell, leave none
+    # there; then the tied pixel nearest the mean is used.
+    near = (np.abs(ys - ys.mean()) <= 1) & (np.abs(xs - xs.mean()) <= 1)
+    if not near.any():
+        near = np.argmin(np.square(ys - ys.mean()) + np.square(xs - xs.mean()))
+    y, x = ys[near].mean(), xs[near].mean()
+    # Fine pixel i, counted after the pad, is centered at (i - 1) / 2 - 0.25.
+    return {
+        "x": float(x - 1) / 2 - 0.25,
+        "y": float(y - 1) / 2 - 0.25,
+        "r": float(dist.max()) / 2,
+    }

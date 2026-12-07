@@ -9,9 +9,9 @@
 </p>
 
 - **Wadell roundness**: mean corner radius divided by the inscribed circle radius [1, 2]
-- **Circularity**: `4 * pi * area / perimeter^2`
+- **Circularity**: `4 * pi * area / perimeter^2`, with the perimeter measured on the outline after the pixel staircase is smoothed out
 - **Sphericity**: inscribed circle radius divided by enclosing circle radius
-- **Aspect ratio**: fitted ellipse major axis divided by minor axis
+- **Aspect ratio**: major axis divided by minor axis of the ellipse with the particle's area and second moments
 - Synthetic test masks and a plot of the fitted circles and ellipse
 
 ## Install
@@ -51,16 +51,35 @@ returns `None`.
     "val": float,
     "ellipse": {
       "major": float, "minor": float,
-      "x": float, "y": float, "angle": float,
-      "w": float, "h": float, "bbox": list[list[float]],
+      "x": float, "y": float, "angle": float, "bbox": list[list[float]],
     },
   } | None,
 }
 ```
 
-Roundness, circularity, and sphericity lie in `0..1`, and aspect ratio is `>= 1`.
-A metric is `None` when the geometry cannot be measured. Coordinates are in
-pixels of the input mask.
+Roundness, circularity, and sphericity are clipped to `0..1`, and aspect ratio is
+`>= 1`. A metric is `None` when the geometry cannot be measured. Coordinates are
+in pixels of the input mask. The ellipse `angle` is the direction of the major
+axis in degrees from the x axis, with y pointing down.
+
+Accuracy depends on size, counted here as the particle's longest extent in
+pixels. On synthetic shapes with known answers, averaged over rotations and
+sub-pixel placements:
+
+- Aspect ratio comes within about 1% from 50 pixels across.
+- Sphericity comes within about 2% from 50 pixels across and 1% from 100.
+- Circularity comes within about 4% from 80 pixels across and 2% from 160.
+  Smooth shapes read about 1% low; small or sharp-cornered ones read high.
+- Roundness error follows the corner radius in pixels, measured after any
+  downscaling to `target_dim`. Right-angle corners of 60 pixels or more come
+  within about 0.03, of 30 pixels within about 0.05, and under 15 pixels read
+  up to 0.17 high. Shorter arcs read higher: an octagon with corners of 0.4
+  times its apothem reads about 0.15 high at 120 pixels and 0.05 at 380, and
+  up to 0.45 high with corners of a few pixels. Fully round elongated shapes read low when
+  small: a 2:1 stadium 60 pixels long reads 0.92. Sharp polygon corners read as
+  rounded: about 0.05 for a square, 0.15 for a hexagon, and 0.2 for an octagon
+  at 240 pixels, and 1.5 to 2 times that at 120.
+- Masks only a few pixels across give meaningless values.
 
 ## Options
 
@@ -75,9 +94,9 @@ results = gm.analyze_mask(
 ```
 
 - `use_aspect_ratio`, `use_roundness`, `use_circularity`, `use_sphericity`: a metric set to `False` is left out of the result.
-- `roundness_params`: overrides `max_dev_thresh` (0.3, boundary discretization), `circle_fit_thresh` (0.98, corner circle fitting), `alpha_ratio` (0.05) and `beta_ratio` (0.001, boundary smoothing).
-- `eps`: a metric whose denominator is below this is `None`.
-- `target_dim`: a particle larger than this is downscaled for speed, unless that would split or erase thin parts. Coordinates stay in input pixels.
+- `roundness_params`: overrides, each finite and `>= 0`, `max_dev_thresh` (0.3, boundary discretization), `circle_fit_thresh` (0.995, corner circle fitting), `alpha_ratio` (0.05) and `beta_ratio` (0.001, boundary smoothing).
+- `eps`: sphericity is `None` when the enclosing circle radius is below this.
+- `target_dim`: a particle larger than this is downscaled for speed, unless that would split the particle or erase it; thin parts narrower than the downscale factor can vanish. A smaller value costs accuracy, and a larger one improves roundness on large particles. Coordinates stay in input pixels.
 
 ## Plot the result
 
@@ -110,7 +129,9 @@ print(info["roundness_achieved"], info["target_met"])
 ```
 
 `create_particle_mask` roughens an ellipse until its measured roundness
-approaches the target. `info["roundness_achieved"]` is the roundness
+approaches the target. `sphericity` sets the axis ratio of that ellipse before
+roughening, so the measured sphericity is lower. Roundness targets below about
+0.35 are often not reached; `info["target_met"]` says whether one was. `info["roundness_achieved"]` is the roundness
 `analyze_mask` gives for the returned mask.
 
 ## Develop

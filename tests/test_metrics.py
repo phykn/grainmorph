@@ -11,9 +11,11 @@ from grainmorph.metrics import (
 
 
 def _draw_ellipse(angle):
-    mask = np.zeros((160, 180), dtype=np.uint8)
-    cv2.ellipse(mask, (90, 80), (50, 18), angle, 0, 360, 1, -1)
-    return mask
+    y, x = np.mgrid[:160, :180] - np.array([80, 90])[:, None, None]
+    theta = np.deg2rad(angle)
+    u = x * np.cos(theta) + y * np.sin(theta)
+    v = y * np.cos(theta) - x * np.sin(theta)
+    return ((u / 50) ** 2 + (v / 18) ** 2 <= 1).astype(np.uint8)
 
 
 def _draw_disk(radius):
@@ -21,40 +23,72 @@ def _draw_disk(radius):
     return ((x - 25) ** 2 + (y - 25) ** 2 <= radius**2).astype(np.uint8)
 
 
-@pytest.mark.parametrize("angle", [0, 30, 75])
-def test_aspect_ratio_uses_fitted_ellipse(angle):
-    mask = _draw_ellipse(angle)
-    contours, _ = cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
-    (x, y), (w, h), fitted_angle = cv2.fitEllipse(contours[0].astype(np.float32))
+def _draw_rectangle(width, height, angle, radius=0.0):
+    y, x = np.mgrid[:300, :300] - 149.5
+    theta = np.deg2rad(angle)
+    u = x * np.cos(theta) + y * np.sin(theta)
+    v = y * np.cos(theta) - x * np.sin(theta)
+    # radius is one value, or one per quadrant of (u, v).
+    radius = np.choose((u < 0) + 2 * (v < 0), np.broadcast_to(radius, 4))
+    u, v = np.abs(u), np.abs(v)
+    du = np.maximum(u - width / 2 + radius, 0)
+    dv = np.maximum(v - height / 2 + radius, 0)
+    inside = (u <= width / 2) & (v <= height / 2) & (du**2 + dv**2 <= radius**2)
+    return inside.astype(np.uint8)
 
-    result = compute_aspect_ratio(mask, 0.001)
+
+@pytest.mark.parametrize("angle", [0, 30, 75])
+def test_aspect_ratio_matches_ellipse_axes(angle):
+    result = compute_aspect_ratio(_draw_ellipse(angle))
 
     ellipse = result["ellipse"]
-    assert result["val"] == pytest.approx(max(w, h) / min(w, h))
+    assert result["val"] == pytest.approx(50 / 18, rel=0.02)
     assert result["val"] == ellipse["major"] / ellipse["minor"]
     np.testing.assert_allclose(
-        [ellipse["x"], ellipse["y"], ellipse["w"], ellipse["h"], ellipse["angle"]],
-        [x, y, w, h, fitted_angle],
+        [ellipse["major"], ellipse["minor"]], [100, 36], rtol=0.02
     )
-    theta = np.deg2rad(ellipse["angle"])
-    axes = np.array([[np.cos(theta), -np.sin(theta)], [np.sin(theta), np.cos(theta)]])
-    rows, cols = np.nonzero(mask)
-    projected = np.column_stack([cols, rows]) @ axes
-    box = np.asarray(ellipse["bbox"]) @ axes
-    np.testing.assert_allclose(box.min(axis=0), projected.min(axis=0))
-    np.testing.assert_allclose(box.max(axis=0), projected.max(axis=0))
+    np.testing.assert_allclose([ellipse["x"], ellipse["y"]], [90, 80], atol=0.1)
+    assert (ellipse["angle"] - angle + 90) % 180 - 90 == pytest.approx(0, abs=0.5)
 
 
-def test_aspect_ratio_of_rectangle_uses_its_corners():
+@pytest.mark.parametrize("angle", [0, 17, 45])
+def test_aspect_ratio_of_rectangle_is_side_ratio(angle):
+    assert compute_aspect_ratio(_draw_rectangle(200, 100, angle))["val"] == (
+        pytest.approx(2, rel=0.01)
+    )
+
+
+def test_aspect_ratio_ignores_one_pixel_notch():
+    mask = np.zeros((40, 60), dtype=np.uint8)
+    mask[5:25, 10:50] = 1
+    mask[5, 30] = 0
+
+    assert compute_aspect_ratio(mask)["val"] == pytest.approx(2, rel=0.01)
+
+
+def test_aspect_ratio_box_spans_the_pixel_edges():
     mask = np.zeros((40, 60), dtype=np.uint8)
     mask[5:25, 10:50] = 1
 
-    ellipse = compute_aspect_ratio(mask, 0.001)["ellipse"]
+    ellipse = compute_aspect_ratio(mask)["ellipse"]
 
     np.testing.assert_allclose([ellipse["x"], ellipse["y"]], [29.5, 14.5])
-    np.testing.assert_allclose([ellipse["major"], ellipse["minor"]], [39, 19])
-    np.testing.assert_allclose(np.min(ellipse["bbox"], axis=0), [10, 5])
-    np.testing.assert_allclose(np.max(ellipse["bbox"], axis=0), [49, 24])
+    # A uniform ellipse with the rectangle's second moments has axes 4 * sd.
+    np.testing.assert_allclose(
+        [ellipse["major"], ellipse["minor"]], [80 / np.sqrt(3), 40 / np.sqrt(3)]
+    )
+    np.testing.assert_allclose(np.min(ellipse["bbox"], axis=0), [9.5, 4.5], atol=1e-9)
+    np.testing.assert_allclose(np.max(ellipse["bbox"], axis=0), [49.5, 24.5], atol=1e-9)
+
+
+@pytest.mark.parametrize("radius", [50, (20, 40, 60, 80)])
+@pytest.mark.parametrize("angle", [0, 30, 60])
+def test_roundness_of_rounded_square_is_corner_over_inscribed_radius(radius, angle):
+    mask = _draw_rectangle(200, 200, angle, radius=radius)
+    rows, cols = np.nonzero(mask)
+    mask = mask[rows.min() : rows.max() + 1, cols.min() : cols.max() + 1]
+
+    assert compute_roundness(mask)["val"] == pytest.approx(0.5, abs=0.02)
 
 
 def test_roundness_separates_round_from_angular():
@@ -69,20 +103,15 @@ def test_roundness_separates_round_from_angular():
     assert compute_roundness(np.ones((1, 2), dtype=np.uint8)) is None
 
 
-@pytest.mark.parametrize(
-    ("mask", "perimeter"),
-    [
-        (np.ones((10, 10), dtype=np.uint8), 36.811657224201205),
-        (_draw_disk(20), 127.71373126734748),
-        (np.eye(6, dtype=np.uint8), 13.31230053165795),
-    ],
-)
-def test_circularity_uses_scikit_image_crofton_perimeter(mask, perimeter):
-    # Perimeters come from skimage.measure.perimeter_crofton(mask, 4).
-    expected = 4 * np.pi * np.count_nonzero(mask) / perimeter**2
+@pytest.mark.parametrize("angle", [0, 22.5, 45])
+def test_circularity_of_square_is_pi_over_four_at_any_angle(angle):
+    result = compute_circularity(_draw_rectangle(160, 160, angle))
 
-    assert compute_circularity(mask, 0.001)["val"] == pytest.approx(expected, rel=1e-12)
-    assert compute_circularity(mask, 1000.0) is None
+    assert result["val"] == pytest.approx(np.pi / 4, rel=0.02)
+
+
+def test_circularity_of_disk_is_one():
+    assert compute_circularity(_draw_disk(20))["val"] == pytest.approx(1, abs=0.02)
 
 
 def test_sphericity_is_inscribed_over_enclosing_radius():
@@ -90,12 +119,13 @@ def test_sphericity_is_inscribed_over_enclosing_radius():
 
     result = compute_sphericity(mask, 0.001)
 
-    assert result["inscribed"]["r"] == 11.0
-    assert result["inscribed"]["y"] == 10.0
+    # The inscribed circle reaches the pixel edges; the enclosing circle passes
+    # through the corner pixel centers.
+    assert result["inscribed"] == {"x": 20.0, "y": 10.0, "r": 10.5}
     np.testing.assert_allclose(
         [result["enclosing"][key] for key in "xyr"],
         [20, 10, np.hypot(20, 10)],
         rtol=1e-4,
     )
-    assert result["val"] == pytest.approx(11 / np.hypot(20, 10), rel=1e-4)
+    assert result["val"] == pytest.approx(10.5 / np.hypot(20, 10), rel=1e-4)
     assert compute_sphericity(np.ones((1, 1), dtype=np.uint8), 0.001) is None
