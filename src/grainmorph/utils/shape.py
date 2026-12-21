@@ -5,6 +5,8 @@ import numpy as np
 def create_circle_mask(shape, center, radius):
     if not np.isfinite(radius) or radius < 0:
         raise ValueError("radius must be finite and >= 0.")
+    if not np.isfinite(center).all():
+        raise ValueError("center must be finite.")
 
     y, x = np.ogrid[: shape[0], : shape[1]]
     cy, cx = center
@@ -17,6 +19,8 @@ def create_ellipse_mask(shape, center, radius_x, radius_y):
         or min(radius_x, radius_y) <= 0
     ):
         raise ValueError("radius_x and radius_y must be finite and > 0.")
+    if not np.isfinite(center).all():
+        raise ValueError("center must be finite.")
 
     y, x = np.ogrid[: shape[0], : shape[1]]
     cy, cx = center
@@ -77,6 +81,9 @@ def compute_polar_vertices(center, radii, angles):
 
 
 def fill_polygon(shape, vertices):
+    if not (np.abs(vertices) < 2**31 - 1).all():
+        raise ValueError("polygon vertices must be finite and fit in int32.")
+
     mask = np.zeros(shape, dtype=np.uint8)
     cv2.fillPoly(mask, [np.rint(vertices).astype(np.int32)], 1)
     return mask.astype(bool)

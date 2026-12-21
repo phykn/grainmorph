@@ -2,7 +2,7 @@ import cv2
 import numpy as np
 
 from .wadell.corner import compute_corner_radii
-from .wadell.discretize import discretize_boundary
+from .wadell.discretize import discretize_boundary, orient_boundary
 from .wadell.smoothing import smooth_boundary
 
 
@@ -52,7 +52,7 @@ def compute_roundness(
         return None
 
     smoothed = smooth_boundary(boundary, alpha_ratio, beta_ratio)
-    keypoints = discretize_boundary(smoothed, max_dev_thresh)
+    keypoints = discretize_boundary(orient_boundary(smoothed), max_dev_thresh)
     if len(keypoints) < 3:
         return None
 
@@ -111,10 +111,12 @@ def find_inscribed_circle(mask):
     ys, xs = np.nonzero(dist == dist.max())
     # A symmetric shape ties around its middle, so the tied pixels next to their
     # mean average to it. Separate tied regions, as in a dumbbell, leave none
-    # there; then the tied pixel nearest the mean is used.
+    # there; then the tied pixel nearest the centroid is used.
     near = (np.abs(ys - ys.mean()) <= 1) & (np.abs(xs - xs.mean()) <= 1)
     if not near.any():
-        near = np.argmin(np.square(ys - ys.mean()) + np.square(xs - xs.mean()))
+        m = cv2.moments(fine, binaryImage=True)
+        cx, cy = m["m10"] / m["m00"] + 1, m["m01"] / m["m00"] + 1
+        near = np.argmin(np.square(ys - cy) + np.square(xs - cx))
     y, x = ys[near].mean(), xs[near].mean()
     # Fine pixel i, counted after the pad, is centered at (i - 1) / 2 - 0.25.
     return {

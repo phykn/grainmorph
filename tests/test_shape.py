@@ -51,3 +51,19 @@ def test_shapes_reject_invalid_sizes():
         gm.utils.create_rectangle_mask(shape, (2, 2), (20, 8))
     with pytest.raises(ValueError, match="above-left"):
         gm.utils.create_rectangle_mask(shape, (8, 2), (2, 8))
+
+
+def test_shapes_reject_non_finite_coordinates():
+    shape = (16, 16)
+    with pytest.raises(ValueError, match="finite"):
+        gm.utils.create_circle_mask(shape, (np.nan, 8), 5)
+    with pytest.raises(ValueError, match="finite"):
+        gm.utils.create_ellipse_mask(shape, (8, np.inf), 5, 2)
+    with pytest.raises(ValueError, match="finite"):
+        gm.utils.create_pentagon_mask(shape, (np.nan, 8), 5)
+    with pytest.raises(ValueError, match="finite"):
+        gm.utils.create_triangle_mask(shape, (np.nan, 2), (12, 2), (8, 12))
+    with pytest.raises(ValueError, match="finite"):
+        gm.utils.create_particle_mask(shape, (np.nan, 8), 5, 0.8, 0.5)
+    with pytest.raises(ValueError, match="int32"):
+        gm.utils.create_triangle_mask(shape, (3e9, 2), (12, 2), (8, 12))

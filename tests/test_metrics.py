@@ -7,6 +7,7 @@ from grainmorph.metrics import (
     compute_circularity,
     compute_roundness,
     compute_sphericity,
+    find_inscribed_circle,
 )
 
 
@@ -129,3 +130,15 @@ def test_sphericity_is_inscribed_over_enclosing_radius():
     )
     assert result["val"] == pytest.approx(10.5 / np.hypot(20, 10), rel=1e-4)
     assert compute_sphericity(np.ones((1, 1), dtype=np.uint8), 0.001) is None
+
+
+def test_tied_inscribed_circles_resolve_by_shape():
+    mask = np.zeros((90, 160), dtype=np.uint8)
+    cv2.circle(mask, (30, 30), 20, 1, -1)
+    cv2.circle(mask, (120, 30), 20, 1, -1)
+    mask[25:36, 30:120] = 1
+    mask[30:80, 115:126] = 1
+
+    # The leg under the right disk pulls the centroid toward it.
+    assert find_inscribed_circle(mask)["x"] == pytest.approx(120, abs=1)
+    assert find_inscribed_circle(mask[:, ::-1].copy())["x"] == pytest.approx(39, abs=1)

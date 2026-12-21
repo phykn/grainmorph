@@ -1,6 +1,9 @@
 import cv2
 import numpy as np
 
+# Rounding the short side to pixels costs at most half a pixel, 2.5% at this size.
+MIN_SIDE = 20
+
 
 def prepare_mask(mask, target_dim):
     x0, y0, w, h = cv2.boundingRect(mask)
@@ -8,32 +11,30 @@ def prepare_mask(mask, target_dim):
 
     _, labels, stats, _ = cv2.connectedComponentsWithStats(mask, connectivity=4)
     largest = 1 + np.argmax(stats[1:, cv2.CC_STAT_AREA])
-    x1, y1, w, h = stats[largest, :4]
+    x1, y1, w, h = stats[largest, :4].tolist()
     mask = (labels[y1 : y1 + h, x1 : x1 + w] == largest).astype(np.uint8)
 
     mask = fill_holes(mask)
 
     scale = 1.0
-    ratio = target_dim / max(w, h)
-    if ratio < 1 and round(min(w, h) * ratio) > 1:
+    # The short side lands on a whole number of pixels, so both axes shrink alike.
+    side = min(w, h)
+    small_side = max(side * target_dim // max(w, h), min(MIN_SIDE, target_dim))
+    if 1 < small_side < side:
         # Area averaging keeps the outline smooth; nearest sampling would make it
         # a staircase whose length changes circularity.
-        small = cv2.resize(
-            mask.astype(np.float32),
-            None,
-            fx=ratio,
-            fy=ratio,
-            interpolation=cv2.INTER_AREA,
-        )
-        small = (small >= 0.5).astype(np.uint8)
+        size = (round(w * small_side / side), round(h * small_side / side))
+        small = cv2.resize(mask.astype(np.float32), size, interpolation=cv2.INTER_AREA)
+        # The margin keeps half-covered pixels in, whichever way float32 rounds them.
+        small = (small >= 0.5 - 1e-4).astype(np.uint8)
         # A mask that downscaling would split or erase keeps its size.
         if cv2.connectedComponents(small, connectivity=4)[0] == 2:
             mask = fill_holes(small)
-            scale = 1.0 / ratio
+            scale = side / small_side
 
-    # OpenCV maps pixel centers, so the half-pixel term is part of the inverse map.
-    offset_x = x0 + x1 + (scale - 1.0) / 2.0
-    offset_y = y0 + y1 + (scale - 1.0) / 2.0
+    # Both grids share their center; coordinates count from the first pixel center.
+    offset_x = x0 + x1 + (w - 1 - scale * (mask.shape[1] - 1)) / 2.0
+    offset_y = y0 + y1 + (h - 1 - scale * (mask.shape[0] - 1)) / 2.0
     return mask, scale, offset_x, offset_y
 
 

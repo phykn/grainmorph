@@ -1,3 +1,4 @@
+import cv2
 import numpy as np
 import pytest
 
@@ -167,3 +168,43 @@ def test_results_follow_translation(target_dim):
     for key in ("major", "minor", "angle"):
         np.testing.assert_allclose(ellipse[key], original[key])
     np.testing.assert_allclose(ellipse["bbox"], np.add(original["bbox"], [37, 23]))
+
+
+@pytest.mark.parametrize("size, seed", [(200, 0), (200, 1), (600, 2), (731, 3)])
+def test_metrics_ignore_quarter_turns_and_mirroring(size, seed):
+    noise = np.random.default_rng(seed).standard_normal((size, size))
+    blob = cv2.GaussianBlur(noise, (0, 0), size / 12)
+    mask = blob > 0.4 * blob.std()
+
+    views = [np.rot90(m, k) for m in (mask, mask[:, ::-1]) for k in range(4)]
+    results = [gm.analyze_mask(view) for view in views]
+
+    for key in results[0]:
+        values = [result[key]["val"] for result in results]
+        np.testing.assert_allclose(values, values[0], rtol=1e-4, err_msg=key)
+
+
+@pytest.mark.parametrize("shape", [(42, 86), (100, 200), (150, 200)])
+def test_roundness_of_rectangle_ignores_quarter_turn(shape):
+    values = [
+        gm.analyze_mask(np.ones(size, dtype=bool))["roundness"]["val"]
+        for size in (shape, shape[::-1])
+    ]
+
+    assert values[0] == pytest.approx(values[1], rel=1e-4)
+
+
+@pytest.mark.parametrize("width, height", [(4000, 25), (4000, 60), (500, 20)])
+def test_downscaling_keeps_thin_particles_accurate(width, height):
+    mask = np.pad(np.ones((height, width), dtype=bool), 5)
+
+    results = gm.analyze_mask(mask, use_roundness=False)
+
+    ellipse = results["aspect_ratio"]["ellipse"]
+    assert results["aspect_ratio"]["val"] == pytest.approx(width / height, rel=0.005)
+    np.testing.assert_allclose(
+        [ellipse["x"], ellipse["y"]], [5 + (width - 1) / 2, 5 + (height - 1) / 2]
+    )
+    assert results["sphericity"]["val"] == pytest.approx(
+        height / np.hypot(width, height), rel=0.01
+    )
