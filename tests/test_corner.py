@@ -90,11 +90,10 @@ def test_prefix_circle_fits_match_least_squares(noise):
 
     for points in (circle, line):
         points = (points + rng.normal(0.0, noise, points.shape)).astype(np.float32)
-        sizes = np.arange(3, len(points) + 1)
 
-        radius, center = _fit_circles(points, sizes)
+        radius, center = _fit_circles(points)
 
-        for i, size in enumerate(sizes):
+        for i, size in enumerate(range(3, len(points) + 1)):
             expected_radius, expected_center = _fit_circle(points[:size])
             np.testing.assert_allclose(radius[i], expected_radius, rtol=1e-9)
             np.testing.assert_allclose(center[i], expected_center, rtol=1e-9)

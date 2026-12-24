@@ -11,7 +11,7 @@ def _discretize_by_full_scans(boundary, max_dev_thresh):
     while start < len(boundary):
         while True:
             x, y = closed[start : end + 1].T
-            dev, idx = find_max_deviation(x, y, x[0], y[0], x[-1], y[-1])
+            dev, idx = find_max_deviation(x, y)
             if not (dev > max_dev_thresh and 0 < idx < end - start):
                 break
             end = start + idx
@@ -47,7 +47,7 @@ def test_max_deviation_is_invariant_to_rigid_transforms(angle, offset):
 
     x, y = (points @ axes.T + offset).T
 
-    deviation, idx = find_max_deviation(x, y, x[0], y[0], x[-1], y[-1])
+    deviation, idx = find_max_deviation(x, y)
 
     assert deviation == pytest.approx(2.0)
     assert idx == 1
@@ -57,7 +57,7 @@ def test_max_deviation_with_coincident_endpoints():
     x = np.array([1.0, 4.0, 1.0])
     y = np.array([2.0, 6.0, 2.0])
 
-    assert find_max_deviation(x, y, 1.0, 2.0, 1.0, 2.0) == (5.0, 1)
+    assert find_max_deviation(x, y) == (5.0, 1)
 
 
 @pytest.mark.parametrize("max_dev_thresh", [0.0, 0.3, 4.0])

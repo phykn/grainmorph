@@ -1,3 +1,5 @@
+from functools import partial
+
 import numpy as np
 
 from ..analyzer import analyze_mask
@@ -42,21 +44,13 @@ def create_particle_mask(
         if 0 <= y < shape[0] and 0 <= x < shape[1]:
             mask[y, x] = True
     else:
+        compute_radii = partial(
+            _compute_radii, radius, sphericity, frequencies, phases, decay
+        )
         amplitude = _calibrate_amplitude(
-            radius,
-            sphericity,
-            roundness,
-            frequencies,
-            phases,
-            decay,
-            max_iter,
-            amp_max,
-            metric_tol,
+            compute_radii, radius, roundness, max_iter, amp_max, metric_tol
         )
-        thetas = np.linspace(0.0, 2.0 * np.pi, num_angles, endpoint=False)
-        base, rough = _compute_radii(
-            radius, sphericity, thetas, frequencies, phases, decay
-        )
+        thetas, base, rough = compute_radii(num_angles)
         radii = np.maximum(base + amplitude * rough, 0.5)
         mask = fill_polygon(shape, compute_polar_vertices(center, radii, thetas))
 
@@ -79,18 +73,9 @@ def create_particle_mask(
 
 
 def _calibrate_amplitude(
-    radius,
-    sphericity,
-    roundness,
-    frequencies,
-    phases,
-    decay,
-    max_iter,
-    amp_max,
-    metric_tol,
+    compute_radii, radius, roundness, max_iter, amp_max, metric_tol
 ):
-    thetas = np.linspace(0.0, 2.0 * np.pi, 128, endpoint=False)
-    base, rough = _compute_radii(radius, sphericity, thetas, frequencies, phases, decay)
+    thetas, base, rough = compute_radii(128)
     scale = min(1.0, 128.0 / radius)
     size = int(np.ceil((radius * scale * (1.0 + amp_max) + 2) * 2))
 
@@ -119,7 +104,8 @@ def _calibrate_amplitude(
     return amplitude
 
 
-def _compute_radii(radius, sphericity, thetas, frequencies, phases, decay):
+def _compute_radii(radius, sphericity, frequencies, phases, decay, num_angles):
+    thetas = np.linspace(0.0, 2.0 * np.pi, num_angles, endpoint=False)
     minor = radius * sphericity
     base = (
         radius
@@ -135,7 +121,7 @@ def _compute_radii(radius, sphericity, thetas, frequencies, phases, decay):
     peak = np.abs(rough).max()
     if peak > 1e-12:
         rough = rough / peak
-    return base, rough * radius
+    return thetas, base, rough * radius
 
 
 def _measure_roundness(mask):

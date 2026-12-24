@@ -20,22 +20,22 @@ def compute_corner_radii(keypoints, r_max, r_max_pos, circle_fit_thresh):
     count = 0
     start = 0
     while start + 3 <= num:
-        sizes = np.arange(3, num - start + 1)
-        radius, center = _fit_circles(convex[start:], sizes)
+        radius, center = _fit_circles(convex[start:])
+        used = 1
         # The longest run of points that lies on one circle makes the corner.
-        found = 0
-        for i in range(len(sizes) - 1, -1, -1):
-            dist_mean = (dist_cumsum[start + sizes[i]] - dist_cumsum[start]) / sizes[i]
+        for size in range(num - start, 2, -1):
+            r, c = radius[size - 3], center[size - 3]
+            dist_mean = (dist_cumsum[start + size] - dist_cumsum[start]) / size
             if (
-                1e-06 < radius[i] < r_max
-                and _distance(center[i], r_max_pos) < dist_mean
-                and _is_clear(keypoints, center[i], radius[i], circle_fit_thresh)
+                1e-06 < r < r_max
+                and _distance(c, r_max_pos) < dist_mean
+                and _is_clear(keypoints, c, r, circle_fit_thresh)
             ):
-                radii[count] = radius[i]
+                radii[count] = r
                 count += 1
-                found = sizes[i]
+                used = size
                 break
-        start += max(found, 1)
+        start += used
 
     return radii[:count]
 
@@ -76,31 +76,30 @@ def _select_convex_points(keypoints):
 
 
 @jit
-def _fit_circles(points, sizes):
-    """Least-squares circles through the first points, one for each ascending size."""
-    radius = np.empty(len(sizes))
-    center = np.empty((len(sizes), 2))
+def _fit_circles(points):
+    """Least-squares circles through the first 3, 4, ... points, up to all of them."""
+    radius = np.empty(len(points) - 2)
+    center = np.empty((len(points) - 2, 2))
     # Moments are taken relative to the first point so the centered sums stay
     # accurate for short prefixes. The exponent 3.0 calls pow as NumPy does: the last
     # bit decides whether a circle through three points clears them at a threshold of 1.
     x0, y0 = np.float64(points[0, 0]), np.float64(points[0, 1])
     sx = sy = sxx = sxy = syy = sxxx = sxxy = sxyy = syyy = 0.0
-    done = 0
-    for i in range(len(sizes)):
-        n = sizes[i]
-        for k in range(done, n):
-            x, y = points[k, 0] - x0, points[k, 1] - y0
-            sx += x
-            sy += y
-            sxx += x * x
-            sxy += x * y
-            syy += y * y
-            sxxx += x**3.0
-            sxxy += x * x * y
-            sxyy += x * y * y
-            syyy += y**3.0
-        done = n
+    for n in range(1, len(points) + 1):
+        x, y = points[n - 1, 0] - x0, points[n - 1, 1] - y0
+        sx += x
+        sy += y
+        sxx += x * x
+        sxy += x * y
+        syy += y * y
+        sxxx += x**3.0
+        sxxy += x * x * y
+        sxyy += x * y * y
+        syyy += y**3.0
+        if n < 3:
+            continue
 
+        i = n - 3
         mx = sx / n
         my = sy / n
         suu = sxx - n * mx * mx

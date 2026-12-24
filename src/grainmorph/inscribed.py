@@ -19,20 +19,9 @@ def find_inscribed_circle(mask, *, boundary=None):
     cover = _cover_background(np.ascontiguousarray(mask), boundary)
     dist_sq, ys, xs = _find_deepest(cover, max(mask.shape))
     y, x = _average_near_mean(ys, xs)
-    # Separate tied regions, as in a dumbbell, leave no tied pixel near their mean;
-    # then the tied pixel nearest the centroid is used.
     if math.isnan(y):
-        # Pixel i becomes the fine pixels 2i and 2i + 1. The sums are whole numbers, so
-        # each quotient rounds as with the moments of the doubled mask.
-        m = cv2.moments(mask, binaryImage=True)
-        area = 4 * m["m00"]
-        cx = (8 * m["m10"] + 2 * m["m00"]) / area + 1
-        cy = (8 * m["m01"] + 2 * m["m00"]) / area + 1
-        # In raster order, so that the first of equally near pixels wins.
-        order = np.lexsort((xs, ys))
-        ys, xs = ys[order], xs[order]
-        nearest = np.argmin(np.square(ys - cy) + np.square(xs - cx))
-        y, x = float(ys[nearest]), float(xs[nearest])
+        # Separate tied regions, as in a dumbbell, leave no tied pixel near their mean.
+        y, x = _find_nearest_to_centroid(mask, ys, xs)
     # Fine pixel i, counted from one, is centered at (i - 1) / 2 - 0.25.
     return {
         "x": (x - 1) / 2 - 0.25,
@@ -40,6 +29,20 @@ def find_inscribed_circle(mask, *, boundary=None):
         # In float32, the precision of OpenCV's distance transform.
         "r": float(np.sqrt(np.float32(dist_sq))) / 2,
     }
+
+
+def _find_nearest_to_centroid(mask, ys, xs):
+    # Pixel i becomes the fine pixels 2i and 2i + 1. The sums are whole numbers, so
+    # each quotient rounds as with the moments of the doubled mask.
+    m = cv2.moments(mask, binaryImage=True)
+    area = 4 * m["m00"]
+    cx = (8 * m["m10"] + 2 * m["m00"]) / area + 1
+    cy = (8 * m["m01"] + 2 * m["m00"]) / area + 1
+    # In raster order, so that the first of equally near pixels wins.
+    order = np.lexsort((xs, ys))
+    ys, xs = ys[order], xs[order]
+    nearest = np.argmin(np.square(ys - cy) + np.square(xs - cx))
+    return float(ys[nearest]), float(xs[nearest])
 
 
 @jit
@@ -58,8 +61,17 @@ def _cover_background(mask, boundary):
     cover = np.empty((4, 2 * h + 2 + len(boundary)), np.int64)
     count = _append(cover, 0, -1, FAR, -1, -1)
     count = _append(cover, count, -1, FAR, 2 * h, FAR)
-    # Beside the particle every row's rectangle reaches as far up and down as it can,
-    # so that a single one rules out a large empty cell.
+    count = _cover_sides(cover, count, first, last)
+    count = _cover_gaps(cover, count, mask, boundary, first)
+    return cover[:, :count].copy()
+
+
+@jit
+def _cover_sides(cover, count, first, last):
+    """Beside the particle every row's rectangle reaches as far up and down as it can,
+    so that a single one rules out a large empty cell.
+    """
+    h = len(first)
     for is_left in (True, False):
         edge = first if is_left else -last
         above, below = _find_lower(edge)
@@ -72,9 +84,15 @@ def _cover_background(mask, boundary):
                 count = _append(cover, count, -1, 2 * first[y] - 1, top, bottom)
             else:
                 count = _append(cover, count, 2 * last[y] + 2, FAR, top, bottom)
-    # A gap between two parts of a row ends at a boundary pixel. If the last gap that
-    # ended in this column is as wide and in the next row, its rectangle grows.
-    latest = np.zeros(w, np.int64)
+    return count
+
+
+@jit
+def _cover_gaps(cover, count, mask, boundary, first):
+    """A gap between two parts of a row ends at a boundary pixel. If the last gap that
+    ended in this column is as wide and in the next row, its rectangle grows.
+    """
+    latest = np.zeros(mask.shape[1], np.int64)
     for k in range(len(boundary)):
         x, y = boundary[k, 0], boundary[k, 1]
         start = x
@@ -89,7 +107,7 @@ def _cover_background(mask, boundary):
         else:
             latest[x] = count
             count = _append(cover, count, 2 * start, 2 * x - 1, 2 * y, 2 * y + 1)
-    return cover[:, :count].copy()
+    return count
 
 
 @jit
@@ -121,7 +139,7 @@ def _append(cover, count, left, right, top, bottom):
 
 
 @jit
-def _find_deepest(cover, size):
+def _find_deepest(cover, extent):
     """Pixels of the doubled grid farthest from the background, counted from one,
     with their squared distance to it.
 
@@ -129,7 +147,7 @@ def _find_deepest(cover, size):
     those that cannot reach it.
     """
     levels = 0
-    while 2**levels < 2 * size:
+    while 2**levels < 2 * extent:
         levels += 1
 
     # The background that matters to a cell is a part of what mattered to its parent

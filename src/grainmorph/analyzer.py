@@ -3,6 +3,9 @@ from numbers import Integral
 import cv2
 import numpy as np
 
+NOT_BINARY = "mask must be binary with values in {0, 1}."
+ROUNDNESS_PARAMS = {"max_dev_thresh", "circle_fit_thresh", "alpha_ratio", "beta_ratio"}
+
 
 def analyze_mask(
     mask,
@@ -25,24 +28,8 @@ def analyze_mask(
         raise TypeError("mask must be a numpy.ndarray.")
     if mask.ndim != 2:
         raise ValueError(f"mask must be 2D, got {mask.ndim}D.")
-    cropped = _crop_rows(mask)
-    if cropped is None:
-        raise ValueError("mask must be binary with values in {0, 1}.")
-    mask, top = cropped
-    roundness_params = roundness_params or {}
-    unknown = set(roundness_params) - {
-        "max_dev_thresh",
-        "circle_fit_thresh",
-        "alpha_ratio",
-        "beta_ratio",
-    }
-    if unknown:
-        raise ValueError(f"unknown roundness_params: {sorted(unknown)}.")
-    if not all(np.isfinite(v) and v >= 0 for v in roundness_params.values()):
-        raise ValueError("roundness_params must be finite and >= 0.")
-    # Arrays of one element pass the checks and become numbers of the same type.
-    roundness_params = {k: np.ravel(v)[0] for k, v in roundness_params.items()}
-
+    mask, top = _crop_rows(mask)
+    roundness_params = _check_roundness_params(roundness_params or {})
     if len(mask) == 0:
         return None
 
@@ -82,7 +69,7 @@ def analyze_mask(
 
 def _crop_rows(mask):
     """The rows from the first to the last with ones, as uint8, and the index of the
-    first; None if a value is neither 0 nor 1.
+    first.
 
     An image can be far larger than the particle in it, so only the search for these
     rows reads all of it.
@@ -97,9 +84,9 @@ def _crop_rows(mask):
         rows = np.bitwise_or.reduce(mask, axis=1)
         low = rows.min(initial=0)
     else:
-        return None
+        raise ValueError(NOT_BINARY)
     if not (low >= 0 and rows.max(initial=0) <= 1):
-        return None
+        raise ValueError(NOT_BINARY)
 
     occupied = np.flatnonzero(rows)
     top, bottom = (occupied[0], occupied[-1] + 1) if len(occupied) > 0 else (0, 0)
@@ -112,5 +99,15 @@ def _crop_rows(mask):
         # float64 from a long double of the same size.
         count = cv2.countNonZero if mask.dtype.char in "fd" else np.count_nonzero
         if np.count_nonzero(ones) < count(mask):
-            return None
+            raise ValueError(NOT_BINARY)
     return ones.view(np.uint8), int(top)
+
+
+def _check_roundness_params(params):
+    unknown = set(params) - ROUNDNESS_PARAMS
+    if unknown:
+        raise ValueError(f"unknown roundness_params: {sorted(unknown)}.")
+    if not all(np.isfinite(v) and v >= 0 for v in params.values()):
+        raise ValueError("roundness_params must be finite and >= 0.")
+    # Arrays of one element pass the checks and become numbers of the same type.
+    return {k: np.ravel(v)[0] for k, v in params.items()}

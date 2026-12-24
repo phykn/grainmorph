@@ -1,3 +1,7 @@
+import contextlib
+import gc
+import weakref
+
 import cv2
 import numpy as np
 import pytest
@@ -97,6 +101,21 @@ def test_rejects_one_wrong_value_anywhere(dtype, value):
 def test_rejects_invalid_options(options, error, match):
     with pytest.raises(error, match=match):
         gm.analyze_mask(np.ones((8, 8), dtype=bool), **options)
+
+
+@pytest.mark.parametrize("value", [255, 0.5, 1j])
+def test_rejected_mask_is_freed_at_once(value):
+    mask = np.full((20, 30), value)
+    freed = weakref.ref(mask)
+
+    gc.disable()
+    try:
+        with contextlib.suppress(ValueError):
+            gm.analyze_mask(mask)
+        del mask
+        assert freed() is None
+    finally:
+        gc.enable()
 
 
 @pytest.mark.parametrize("dtype", ["?", "u1", "i4", "f2", "f4", "f8", "g", ">f4"])

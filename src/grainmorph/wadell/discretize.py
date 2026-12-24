@@ -96,60 +96,68 @@ def _find_farthest(x, y, bulge, start, end):
     """What find_max_deviation finds between two points of the boundary, without a
     look at the blocks that cannot hold it.
     """
-    x0, y0, x1, y1 = x[start], y[start], x[end], y[end]
-    dx, dy = x1 - x0, y0 - y1
-    chord_sq = dx * dx + dy * dy
+    line, chord_sq = _connect(x[start], y[start], x[end], y[end])
     first, last = -(-start // BLOCK), end // BLOCK
     if last - first < 3 or chord_sq < 1e-12:
-        dev, idx = find_max_deviation(
-            x[start : end + 1], y[start : end + 1], x0, y0, x1, y1
-        )
+        dev, idx = find_max_deviation(x[start : end + 1], y[start : end + 1])
         return dev, start + idx
 
     chord = math.sqrt(chord_sq)
-    offset = y1 * x0 - y0 * x1
     reached = 0.0
     for i in range(first * BLOCK, last * BLOCK + 1, BLOCK):
-        reached = max(reached, abs(dy * x[i] + dx * y[i] + offset))
+        reached = max(reached, _measure_offset(line, x[i], y[i]))
     # Distance to a line is convex: along the chord of a block it is highest at an
     # end, and the points stray from that chord by no more than the bulge.
-    best, idx = _scan(x, y, start, first * BLOCK, dy, dx, offset, -1.0, start)
-    after = abs(dy * x[first * BLOCK] + dx * y[first * BLOCK] + offset)
+    best, idx = _scan(x, y, start, first * BLOCK, line, -1.0, start)
+    after = _measure_offset(line, x[first * BLOCK], y[first * BLOCK])
     for b in range(first, last):
         i = (b + 1) * BLOCK
-        before, after = after, abs(dy * x[i] + dx * y[i] + offset)
+        before, after = after, _measure_offset(line, x[i], y[i])
         if max(before, after) + bulge[b] * chord >= max(best, reached):
-            best, idx = _scan(x, y, i - BLOCK, i, dy, dx, offset, best, idx)
-    best, idx = _scan(x, y, last * BLOCK, end + 1, dy, dx, offset, best, idx)
+            best, idx = _scan(x, y, i - BLOCK, i, line, best, idx)
+    best, idx = _scan(x, y, last * BLOCK, end + 1, line, best, idx)
     return best / chord, idx
 
 
 @jit
-def find_max_deviation(x, y, x0, y0, x1, y1):
-    dx = x1 - x0
-    dy = y0 - y1
-    chord_sq = dx * dx + dy * dy
-
+def find_max_deviation(x, y):
+    """The largest distance of a point from the chord between the ends, and its index;
+    if the ends coincide, from them.
+    """
+    line, chord_sq = _connect(x[0], y[0], x[-1], y[-1])
     if chord_sq < 1e-12:
         best = -1.0
         idx = 0
         for i in range(len(x)):
-            dist_sq = (x[i] - x0) ** 2 + (y[i] - y0) ** 2
+            dist_sq = (x[i] - x[0]) ** 2 + (y[i] - y[0]) ** 2
             if dist_sq > best:
                 best = dist_sq
                 idx = i
         return math.sqrt(best), idx
 
-    offset = y1 * x0 - y0 * x1
-    best, idx = _scan(x, y, 0, len(x), dy, dx, offset, -1.0, 0)
+    best, idx = _scan(x, y, 0, len(x), line, -1.0, 0)
     return best / math.sqrt(chord_sq), idx
 
 
 @jit
-def _scan(x, y, begin, end, dy, dx, offset, best, idx):
+def _connect(x0, y0, x1, y1):
+    """The line through two points, as its coefficients, and their squared distance."""
+    dx, dy = x1 - x0, y0 - y1
+    return (dy, dx, y1 * x0 - y0 * x1), dx * dx + dy * dy
+
+
+@jit
+def _measure_offset(line, x, y):
+    """Distance to the line times the length of the chord it was made from."""
     # On symmetric shapes the last bit decides ties, so the order of adding matters.
+    dy, dx, offset = line
+    return abs(dy * x + dx * y + offset)
+
+
+@jit
+def _scan(x, y, begin, end, line, best, idx):
     for i in range(begin, end):
-        dist = abs(dy * x[i] + dx * y[i] + offset)
+        dist = _measure_offset(line, x[i], y[i])
         if dist > best:
             best = dist
             idx = i
