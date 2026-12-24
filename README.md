@@ -20,6 +20,16 @@
 pip install grainmorph
 ```
 
+The measuring code is compiled with [numba](https://numba.pydata.org). The first
+call after installing takes a few seconds to compile it, and the first call of every
+later process about half a second to load it. The compiled code is stored next to the
+package or, if that folder is read-only, in the user's cache folder. Where neither can
+be written, every process compiles again unless `NUMBA_CACHE_DIR` names a folder that
+can.
+
+Numba no longer has wheels for Intel Macs. There, `pip install "grainmorph<=0.5.0"`
+installs the last version without numba, which measures the same but more slowly.
+
 ## Analyze a mask
 
 ```python
@@ -34,9 +44,9 @@ print(results["sphericity"]["val"])
 print(results["aspect_ratio"]["val"])
 ```
 
-`mask` is a 2D `numpy.ndarray` of `bool` or numeric `{0, 1}` values. The largest
-4-connected component is measured with its holes filled, and an empty mask
-returns `None`.
+`mask` is a 2D `numpy.ndarray` of `bool` or numeric `{0, 1}` values; large ones are
+read fastest as `bool` or `uint8`. The largest 4-connected component is measured with
+its holes filled, and an empty mask returns `None`.
 
 ```python
 {

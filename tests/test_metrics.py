@@ -3,6 +3,7 @@ import numpy as np
 import pytest
 
 from grainmorph.metrics import (
+    _measure_smoothed,
     compute_aspect_ratio,
     compute_circularity,
     compute_roundness,
@@ -59,6 +60,15 @@ def test_aspect_ratio_of_rectangle_is_side_ratio(angle):
     )
 
 
+@pytest.mark.parametrize("radius", [79, 110, 116, 125])
+def test_aspect_ratio_of_disk_is_not_below_one(radius):
+    y, x = np.ogrid[-radius : radius + 1, -radius : radius + 1]
+    result = compute_aspect_ratio((x * x + y * y <= radius**2).astype(np.uint8))
+
+    assert result["val"] >= 1
+    assert result["ellipse"]["major"] >= result["ellipse"]["minor"]
+
+
 def test_aspect_ratio_ignores_one_pixel_notch():
     mask = np.zeros((40, 60), dtype=np.uint8)
     mask[5:25, 10:50] = 1
@@ -113,6 +123,23 @@ def test_circularity_of_square_is_pi_over_four_at_any_angle(angle):
 
 def test_circularity_of_disk_is_one():
     assert compute_circularity(_draw_disk(20))["val"] == pytest.approx(1, abs=0.02)
+
+
+@pytest.mark.parametrize("num", [1, 2, 3, 4, 9, 17, 18, 19, 20, 300])
+def test_smoothed_length_matches_a_circular_convolution(num):
+    points = np.random.default_rng(num).integers(0, 50, (num, 2), dtype=np.int32)
+    lag = np.minimum(np.arange(num), num - np.arange(num))
+    kernel = np.exp(-0.5 * lag**2)
+    spectrum = np.fft.fft(kernel / kernel.sum())[:, None]
+    smoothed = np.fft.ifft(np.fft.fft(points, axis=0) * spectrum, axis=0).real
+    steps = np.roll(smoothed, -1, axis=0) - smoothed
+
+    np.testing.assert_allclose(
+        _measure_smoothed(points),
+        np.linalg.norm(steps, axis=1).sum(),
+        rtol=1e-12,
+        atol=1e-12,
+    )
 
 
 def test_sphericity_is_inscribed_over_enclosing_radius():

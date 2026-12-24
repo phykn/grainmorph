@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "grainmorph"
-version = "0.5.0"
+version = "0.6.0"
 authors = [
     { name = "GrainMorph Contributors" }
 ]
@@ -17,6 +17,8 @@ dependencies = [
     "numpy",
     "opencv-python",
     "matplotlib",
+    # The last bit decides ties on symmetric shapes, and older releases are untested.
+    "numba>=0.68.1",
 ]
 
 [project.optional-dependencies]

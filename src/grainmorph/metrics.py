@@ -1,42 +1,63 @@
+import math
+
 import cv2
 import numpy as np
 
+from .inscribed import find_inscribed_circle
+from .jit import jit
+from .mask import trace_boundary
 from .wadell.corner import compute_corner_radii
 from .wadell.discretize import discretize_boundary, orient_boundary
 from .wadell.smoothing import smooth_boundary
 
 
-def compute_aspect_ratio(mask):
+def compute_aspect_ratio(mask, *, boundary=None):
+    if boundary is None:
+        boundary = trace_boundary(mask)
     # Equivalent ellipse of the pixel squares: same area and second moments. Each
     # pixel adds 1/12 of variance along each axis.
     m = cv2.moments(mask, binaryImage=True)
-    cov = np.array([[m["mu20"], m["mu11"]], [m["mu11"], m["mu02"]]]) / m["m00"]
-    minor, major = 4.0 * np.sqrt(np.linalg.eigvalsh(cov + np.eye(2) / 12))
-    theta = 0.5 * np.arctan2(2.0 * m["mu11"], m["mu20"] - m["mu02"])
-    axes = np.array([[np.cos(theta), -np.sin(theta)], [np.sin(theta), np.cos(theta)]])
+    xx = m["mu20"] / m["m00"] + 1 / 12
+    yy = m["mu02"] / m["m00"] + 1 / 12
+    xy = m["mu11"] / m["m00"]
+    low, high = np.linalg.eigvalsh(np.array([[xx, xy], [xy, yy]]))
+    major, minor = 4 * math.sqrt(high), 4 * math.sqrt(low)
+    theta = 0.5 * math.atan2(2 * m["mu11"], m["mu20"] - m["mu02"])
+    cos, sin = math.cos(theta), math.sin(theta)
 
-    contours, _ = cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
-    projected = contours[0].reshape(-1, 2) @ axes
     # Contour points are pixel centers; the outline is half a pixel further out.
-    low, high = projected.min(axis=0) - 0.5, projected.max(axis=0) + 0.5
-    corners = [
-        [low[0], low[1]],
-        [high[0], low[1]],
-        [high[0], high[1]],
-        [low[0], high[1]],
-    ]
+    u0, u1, v0, v1 = _measure_extent(boundary, cos, sin)
+    corners = (
+        (u0 - 0.5, v0 - 0.5),
+        (u1 + 0.5, v0 - 0.5),
+        (u1 + 0.5, v1 + 0.5),
+        (u0 - 0.5, v1 + 0.5),
+    )
 
     return {
-        "val": float(major / minor),
+        "val": major / minor,
         "ellipse": {
-            "major": float(major),
-            "minor": float(minor),
+            "major": major,
+            "minor": minor,
             "x": m["m10"] / m["m00"],
             "y": m["m01"] / m["m00"],
-            "angle": float(np.degrees(theta)),
-            "bbox": (np.array(corners) @ axes.T).tolist(),
+            "angle": math.degrees(theta),
+            "bbox": [[u * cos - v * sin, u * sin + v * cos] for u, v in corners],
         },
     }
+
+
+@jit
+def _measure_extent(points, cos, sin):
+    """Lowest and highest coordinate along the axis at that angle and across it."""
+    u0 = v0 = np.inf
+    u1 = v1 = -np.inf
+    for i in range(len(points)):
+        x, y = points[i, 0], points[i, 1]
+        u, v = x * cos + y * sin, y * cos - x * sin
+        u0, u1 = min(u0, u), max(u1, u)
+        v0, v1 = min(v0, v), max(v1, v)
+    return u0, u1, v0, v1
 
 
 def compute_roundness(
@@ -45,82 +66,91 @@ def compute_roundness(
     circle_fit_thresh=0.995,
     alpha_ratio=0.05,
     beta_ratio=0.001,
+    *,
+    boundary=None,
+    inscribed=None,
 ):
-    contours, _ = cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_NONE)
-    boundary = contours[0].reshape(-1, 2).astype(np.float64)
+    if boundary is None:
+        boundary = trace_boundary(mask)
     if len(boundary) < 3:
         return None
 
     smoothed = smooth_boundary(boundary, alpha_ratio, beta_ratio)
-    keypoints = discretize_boundary(orient_boundary(smoothed), max_dev_thresh)
+    # Plain floats: another number type would compile the function again.
+    keypoints = discretize_boundary(orient_boundary(smoothed), float(max_dev_thresh))
     if len(keypoints) < 3:
         return None
 
-    inscribed = find_inscribed_circle(mask)
+    if inscribed is None:
+        inscribed = find_inscribed_circle(mask)
     radii = compute_corner_radii(
         keypoints,
         inscribed["r"],
         np.array([inscribed["x"], inscribed["y"]]),
-        circle_fit_thresh,
+        float(circle_fit_thresh),
     )
     if len(radii) == 0:
         return None
 
-    return {"val": float(np.clip(np.mean(radii) / inscribed["r"], 0.0, 1.0))}
+    return {"val": _clip_to_unit(radii.sum() / len(radii) / inscribed["r"])}
 
 
-def compute_circularity(mask):
-    contours, _ = cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_NONE)
-    points = contours[0].reshape(-1, 2).astype(np.float64)
-    num = len(points)
-    # A light Gaussian along the chain removes the pixel staircase, whose length
-    # depends on the edge direction.
-    lag = np.minimum(np.arange(num), num - np.arange(num))
-    kernel = np.exp(-0.5 * lag**2)
-    smoothed = np.fft.ifft(
-        np.fft.fft(points, axis=0) * np.fft.fft(kernel / kernel.sum())[:, None], axis=0
-    ).real
+def compute_circularity(mask, *, boundary=None):
+    if boundary is None:
+        boundary = trace_boundary(mask)
     # The chain runs through pixel centers, half a pixel inside the outline; the
     # outward offset of a closed curve by d adds 2 * pi * d to its length.
-    perimeter = np.linalg.norm(np.roll(smoothed, -1, axis=0) - smoothed, axis=1).sum()
-    perimeter += np.pi
+    perimeter = _measure_smoothed(boundary) + np.pi
     area = np.count_nonzero(mask)
-    return {"val": float(np.clip(4.0 * np.pi * area / perimeter**2, 0.0, 1.0))}
+    return {"val": _clip_to_unit(4.0 * np.pi * area / perimeter**2)}
 
 
-def compute_sphericity(mask, eps):
-    contours, _ = cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
-    (x, y), r = cv2.minEnclosingCircle(cv2.convexHull(contours[0]))
+@jit
+def _measure_smoothed(points):
+    # A light Gaussian along the chain removes the pixel staircase, whose length
+    # depends on the edge direction. Beyond 9 steps its weight is below 1e-17.
+    num = len(points)
+    reach = min(9, num // 2)
+    weight = np.exp(-0.5 * np.arange(reach + 1.0) ** 2)
+    if 2 * reach == num:
+        # The opposite point is reached both ways but counts once.
+        weight[reach] /= 2
+    weight /= weight[0] + 2 * weight[1:].sum()
+
+    length = 0.0
+    x0 = y0 = x1 = y1 = 0.0
+    for i in range(num + 1):
+        k = i % num
+        x, y = weight[0] * points[k, 0], weight[0] * points[k, 1]
+        for lag in range(1, reach + 1):
+            before, after = k - lag, k + lag
+            if before < 0:
+                before += num
+            if after >= num:
+                after -= num
+            x += weight[lag] * (points[before, 0] + points[after, 0])
+            y += weight[lag] * (points[before, 1] + points[after, 1])
+        x0, y0, x1, y1 = x1, y1, x, y
+        if i > 0:
+            length += math.sqrt((x1 - x0) ** 2 + (y1 - y0) ** 2)
+    return length
+
+
+def compute_sphericity(mask, eps, *, boundary=None, inscribed=None):
+    if boundary is None:
+        boundary = trace_boundary(mask)
+    (x, y), r = cv2.minEnclosingCircle(cv2.convexHull(boundary))
     if r < eps:
         return None
 
-    inscribed = find_inscribed_circle(mask)
+    if inscribed is None:
+        inscribed = find_inscribed_circle(mask)
     return {
-        "val": float(np.clip(inscribed["r"] / r, 0.0, 1.0)),
+        "val": _clip_to_unit(inscribed["r"] / r),
         "inscribed": inscribed,
         "enclosing": {"x": x, "y": y, "r": r},
     }
 
 
-def find_inscribed_circle(mask):
-    # Doubling the grid moves pixel centers to quarter pixels, and averaging tied
-    # neighbors reaches half pixels, which matters for straight edges. Padding
-    # makes the image border count as background.
-    fine = cv2.resize(mask, None, fx=2, fy=2, interpolation=cv2.INTER_NEAREST)
-    dist = cv2.distanceTransform(np.pad(fine, 1), cv2.DIST_L2, cv2.DIST_MASK_PRECISE)
-    ys, xs = np.nonzero(dist == dist.max())
-    # A symmetric shape ties around its middle, so the tied pixels next to their
-    # mean average to it. Separate tied regions, as in a dumbbell, leave none
-    # there; then the tied pixel nearest the centroid is used.
-    near = (np.abs(ys - ys.mean()) <= 1) & (np.abs(xs - xs.mean()) <= 1)
-    if not near.any():
-        m = cv2.moments(fine, binaryImage=True)
-        cx, cy = m["m10"] / m["m00"] + 1, m["m01"] / m["m00"] + 1
-        near = np.argmin(np.square(ys - cy) + np.square(xs - cx))
-    y, x = ys[near].mean(), xs[near].mean()
-    # Fine pixel i, counted after the pad, is centered at (i - 1) / 2 - 0.25.
-    return {
-        "x": float(x - 1) / 2 - 0.25,
-        "y": float(y - 1) / 2 - 0.25,
-        "r": float(dist.max()) / 2,
-    }
+def _clip_to_unit(value):
+    return float(min(max(value, 0.0), 1.0))
