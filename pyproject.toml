@@ -8,10 +8,21 @@ version = "0.6.1"
 authors = [
     { name = "GrainMorph Contributors" }
 ]
-description = "Particle shape analysis and visualization library."
+description = "Fast Wadell roundness, sphericity, circularity, and aspect ratio of particles from binary masks."
 readme = "README.md"
 requires-python = ">=3.12"
 license = "MIT"
+keywords = [
+    "roundness",
+    "sphericity",
+    "circularity",
+    "wadell",
+    "particle-shape",
+    "grain-shape",
+    "sedimentology",
+    "geotechnical-engineering",
+    "image-analysis",
+]
 license-files = ["LICENSE"]
 dependencies = [
     "numpy",
