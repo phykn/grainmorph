@@ -35,14 +35,17 @@ def test_deepest_pixels_match_the_distance_transform():
             np.pad(fine, 1), cv2.DIST_L2, cv2.DIST_MASK_PRECISE
         )
 
+        # On some processors OpenCV's square roots are off in the last bit.
+        expected_sq = np.rint(np.square(dist, dtype=np.float64))
+
         cover = _cover_background(mask, trace_boundary(mask))
         dist_sq, ys, xs = _find_deepest(cover, max(mask.shape))
 
-        assert np.sqrt(np.float32(dist_sq)) == dist.max(), i
+        assert dist_sq == expected_sq.max(), i
         order = np.lexsort((xs, ys))
         np.testing.assert_array_equal(
             np.stack([ys, xs], axis=1)[order],
-            np.argwhere(dist == dist.max()),
+            np.argwhere(expected_sq == expected_sq.max()),
             err_msg=str(i),
         )
 
