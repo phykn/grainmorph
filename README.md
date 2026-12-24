@@ -9,11 +9,12 @@
 </p>
 
 <p align="center">
-  <img src="https://raw.githubusercontent.com/phykn/grainmorph/main/assets/battery.jpg" alt="Two electron microscope photos of NCM battery cathode particles, smooth spheres on the left and wrinkled ones on the right, outlined and labeled with their Wadell roundness">
+  <img src="https://raw.githubusercontent.com/phykn/grainmorph/main/assets/battery.jpg" alt="Two electron microscope photos of battery cathode particles, colored and labeled by their Wadell roundness: four smooth spheres from 0.99 to 1.00, and six wrinkled particles from 0.34 to 0.52">
 </p>
 
-<p align="center"><sub>Wadell roundness of battery cathode particles (NCM): mostly smooth spheres on the left, wrinkled ones on the right.<br>
-Particles picked by hand and cut out with OpenCV's GrabCut. Photos: <a href="https://commons.wikimedia.org/wiki/File:SEM_of_spherical_NCM_by_USP.jpg">1</a>, <a href="https://commons.wikimedia.org/wiki/File:NCM811-micro_roses.jpg">2</a> by Altynay.Kaiyrgali, <a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>, cropped, with outlines and numbers added.</sub></p>
+<p align="center"><sub>Battery cathode particles (NCM): mostly smooth spheres on the left, wrinkled ones on the right.<br>
+GrainMorph starts from a mask, so the visible outlines of the colored ones were drawn by hand and fitted to the edges by <a href="https://github.com/phykn/grainmorph/blob/main/assets/make_figures.py">a script</a>.<br>
+Photos: <a href="https://commons.wikimedia.org/wiki/File:SEM_of_spherical_NCM_by_USP.jpg">1</a>, <a href="https://commons.wikimedia.org/wiki/File:NCM811-micro_roses.jpg">2</a> by Altynay.Kaiyrgali, <a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>, cropped, dimmed, and colored, with outlines and labels added.</sub></p>
 
 How round is a grain? Geologists have long answered by comparing it with a printed
 chart. GrainMorph measures it: it fits circles to the corners of the outline, which is
@@ -43,14 +44,18 @@ gm.utils.plot_analysis_results(mask, results)
 ## What it measures
 
 <p align="center">
-  <img src="https://raw.githubusercontent.com/phykn/grainmorph/main/assets/metrics.png" alt="One grain with the circles, outline, and ellipse behind each metric">
+  <img src="https://raw.githubusercontent.com/phykn/grainmorph/main/assets/metrics.jpg" alt="A wrinkled battery particle with the circles, area, and axes behind each metric: roundness 0.37, sphericity 0.67, circularity 0.84, aspect ratio 1.31">
 </p>
+
+In each panel, the value is the yellow part divided by the blue one. The example is the
+wrinkled particle of [photo 1](https://commons.wikimedia.org/wiki/File:SEM_of_spherical_NCM_by_USP.jpg)
+above, cropped, dimmed, and drawn on ([CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)).
 
 | Metric | Definition | Range |
 |---|---|---|
 | Wadell roundness | mean corner radius / inscribed circle radius [1, 2] | 0 to 1 |
 | Sphericity | inscribed circle radius / enclosing circle radius | 0 to 1 |
-| Circularity | `4 * pi * area / perimeter^2`, on the outline with the pixel staircase smoothed out | 0 to 1 |
+| Circularity | area / area of a circle of equal perimeter, or `4 * pi * area / perimeter^2`, on the outline with the pixel staircase smoothed out | 0 to 1 |
 | Aspect ratio | major / minor axis of the ellipse with the particle's area and second moments | 1 and up |
 
 Roundness is about the corners and sphericity about the overall form: a long bar with
@@ -78,7 +83,7 @@ for i in range(1, count):
 ```
 
 <p align="center">
-  <img src="https://raw.githubusercontent.com/phykn/grainmorph/main/assets/batch.png" alt="The synthetic image, and its grains colored and labeled by their Wadell roundness">
+  <img src="https://raw.githubusercontent.com/phykn/grainmorph/main/assets/batch.jpg" alt="Part of the synthetic image, and the same grains colored and labeled by their Wadell roundness">
 </p>
 
 Otsu's threshold is enough for separate, bright grains on a dark background. For
@@ -236,8 +241,8 @@ Pushing a `vX.Y.Z` tag publishes to PyPI. The tag must match the version in
 
 ## License
 
-MIT, except the battery photos in `assets/photos` and the figure made from them,
-`assets/battery.jpg`, which are under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+MIT, except the battery photos in `assets/photos` and the figures made from them,
+`assets/battery.jpg` and `assets/metrics.jpg`, which are under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
 
 ## References
 
