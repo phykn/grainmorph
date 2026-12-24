@@ -1,6 +1,6 @@
 <h1 align="center">GrainMorph</h1>
 
-<p align="center"><b>Wadell roundness and other shape metrics for sand, powder, and any other particles, from a binary mask.</b></p>
+<p align="center"><b>Wadell roundness and other shape metrics for battery powder, sand, and any other particles, from a binary mask.</b></p>
 
 <p align="center">
   <a href="https://pypi.org/project/grainmorph/"><img src="https://img.shields.io/pypi/v/grainmorph" alt="PyPI"></a>
@@ -9,8 +9,11 @@
 </p>
 
 <p align="center">
-  <img src="https://raw.githubusercontent.com/phykn/grainmorph/main/assets/batch.png" alt="A synthetic image of 32 grains, and the same grains colored and labeled by their Wadell roundness">
+  <img src="https://raw.githubusercontent.com/phykn/grainmorph/main/assets/battery.jpg" alt="Two electron microscope photos of NCM battery cathode particles, smooth spheres on the left and wrinkled ones on the right, outlined and labeled with their Wadell roundness">
 </p>
+
+<p align="center"><sub>Wadell roundness of battery cathode particles (NCM): mostly smooth spheres on the left, wrinkled ones on the right.<br>
+Particles picked by hand and cut out with OpenCV's GrabCut. Photos: <a href="https://commons.wikimedia.org/wiki/File:SEM_of_spherical_NCM_by_USP.jpg">1</a>, <a href="https://commons.wikimedia.org/wiki/File:NCM811-micro_roses.jpg">2</a> by Altynay.Kaiyrgali, <a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>, cropped, with outlines and numbers added.</sub></p>
 
 How round is a grain? Geologists have long answered by comparing it with a printed
 chart. GrainMorph measures it: it fits circles to the corners of the outline, which is
@@ -56,7 +59,7 @@ fully round ends is round but not spherical, and a square is more spherical than
 ## Measure every grain in an image
 
 `analyze_mask` takes one particle at a time, so label the image first. This measures
-the [picture above](https://raw.githubusercontent.com/phykn/grainmorph/main/assets/grains.png):
+[a synthetic image of 32 grains](https://raw.githubusercontent.com/phykn/grainmorph/main/assets/grains.png):
 
 ```python
 import cv2
@@ -73,6 +76,10 @@ for i in range(1, count):
     results = gm.analyze_mask(mask)
     print(i, {name: m and round(m["val"], 3) for name, m in results.items()})
 ```
+
+<p align="center">
+  <img src="https://raw.githubusercontent.com/phykn/grainmorph/main/assets/batch.png" alt="The synthetic image, and its grains colored and labeled by their Wadell roundness">
+</p>
 
 Otsu's threshold is enough for separate, bright grains on a dark background. For
 touching grains or a busy background, use masks from a segmentation model or a
@@ -229,7 +236,8 @@ Pushing a `vX.Y.Z` tag publishes to PyPI. The tag must match the version in
 
 ## License
 
-MIT
+MIT, except the battery photos in `assets/photos` and the figure made from them,
+`assets/battery.jpg`, which are under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
 
 ## References
 
